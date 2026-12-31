@@ -403,8 +403,15 @@ class GCSFilesStore:
         bucket, prefix = uri[5:].split("/", 1)
         self.bucket = client.bucket(bucket)
         self.prefix: str = prefix
+        # Checks transfer no file content, so a high UPLOAD_TIMEOUT does not
+        # raise their timeout over the google-cloud-storage default.
+        self._check_kwargs: dict[str, Any] = (
+            {}
+            if self.UPLOAD_TIMEOUT is None
+            else {"timeout": min(self.UPLOAD_TIMEOUT, 60)}
+        )
         permissions = self.bucket.test_iam_permissions(
-            ["storage.objects.get", "storage.objects.create"]
+            ["storage.objects.get", "storage.objects.create"], **self._check_kwargs
         )
         if "storage.objects.get" not in permissions:
             logger.warning(
@@ -433,7 +440,7 @@ class GCSFilesStore:
 
         blob_path = self._get_blob_path(path)
         d: Deferred[Any] = deferred_from_coro(
-            run_in_thread(self.bucket.get_blob, blob_path)
+            run_in_thread(self.bucket.get_blob, blob_path, **self._check_kwargs)
         )
         return d.addCallback(self._onsuccess)
 

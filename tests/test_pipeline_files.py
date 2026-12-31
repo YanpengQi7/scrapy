@@ -1685,6 +1685,20 @@ class TestGCSFilesStore:
         )
         assert blob.upload_from_string.call_args.kwargs["timeout"] == 300
 
+    @pytest.mark.parametrize(("upload_timeout", "expected"), [(5, 5), (300, 60)])
+    @coroutine_test
+    async def test_check_timeout(
+        self, upload_timeout: float, expected: float, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(GCSFilesStore, "UPLOAD_TIMEOUT", upload_timeout)
+        store, bucket, _ = self.build_gcs_files_store()
+        bucket.get_blob.return_value = None
+        await maybe_deferred_to_future(
+            store.stat_file("full/filename", info=DUMMY_SPIDER_INFO)
+        )
+        assert bucket.test_iam_permissions.call_args.kwargs == {"timeout": expected}
+        assert bucket.get_blob.call_args.kwargs == {"timeout": expected}
+
     @coroutine_test
     async def test_stat(self) -> None:
         store, bucket, blob = self.build_gcs_files_store()
