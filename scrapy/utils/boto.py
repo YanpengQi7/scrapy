@@ -41,3 +41,18 @@ def _disable_expect_continue(client: Any) -> None:
     from botocore.handlers import add_expect_header  # noqa: PLC0415
 
     client.meta.events.unregister("before-call.s3", add_expect_header)
+
+
+def _get_timeout_config(upload_timeout: float) -> dict[str, float]:
+    """Return the botocore client configuration for *upload_timeout*.
+
+    Connecting takes the same time regardless of the size of the upload, so a
+    high *upload_timeout* does not raise the connection timeout over the
+    botocore default.
+    """
+    from botocore.endpoint import DEFAULT_TIMEOUT  # noqa: PLC0415
+
+    return {
+        "connect_timeout": min(upload_timeout, DEFAULT_TIMEOUT),
+        "read_timeout": upload_timeout,
+    }

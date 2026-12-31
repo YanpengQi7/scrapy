@@ -534,12 +534,14 @@ class TestS3FeedStorage:
         config: Any = storage.s3_client.meta.config
         assert config.max_pool_connections == expected
 
-    def test_upload_timeout(self) -> None:
-        crawler = get_crawler(settings_dict={"UPLOAD_TIMEOUT": 300})
+    @pytest.mark.parametrize(("upload_timeout", "connect_timeout"), [(5, 5), (300, 60)])
+    def test_upload_timeout(self, upload_timeout: int, connect_timeout: int) -> None:
+        crawler = get_crawler(settings_dict={"UPLOAD_TIMEOUT": upload_timeout})
         storage = build_from_crawler(S3FeedStorage, crawler, "s3://mybucket/export.csv")
-        assert storage.upload_timeout == 300
+        assert storage.upload_timeout == upload_timeout
         config: Any = storage.s3_client.meta.config
-        assert config.read_timeout == 300
+        assert config.connect_timeout == connect_timeout
+        assert config.read_timeout == upload_timeout
 
     def test_default_upload_timeout(self) -> None:
         crawler = get_crawler()

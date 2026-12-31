@@ -50,6 +50,7 @@ from scrapy.utils.asyncio import is_asyncio_available, run_in_thread
 from scrapy.utils.boto import (
     _disable_expect_continue,
     _get_max_pool_connections,
+    _get_timeout_config,
     is_aiobotocore_available,
     is_botocore_available,
 )
@@ -225,7 +226,7 @@ class S3FilesStore:
         if self.AWS_MAX_POOL_CONNECTIONS is not None:
             config_kwargs["max_pool_connections"] = self.AWS_MAX_POOL_CONNECTIONS
         if self.UPLOAD_TIMEOUT is not None:
-            config_kwargs["read_timeout"] = self.UPLOAD_TIMEOUT
+            config_kwargs.update(_get_timeout_config(self.UPLOAD_TIMEOUT))
         self._client_kwargs: dict[str, Any] = {
             "aws_access_key_id": self.AWS_ACCESS_KEY_ID,
             "aws_secret_access_key": self.AWS_SECRET_ACCESS_KEY,

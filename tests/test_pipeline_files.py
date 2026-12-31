@@ -1363,20 +1363,24 @@ class TestS3FilesStore:
         assert config.max_pool_connections == 10
 
     @pytest.mark.parametrize(
-        ("settings", "expected"),
+        ("settings", "connect_timeout", "read_timeout"),
         [
-            ({}, 60),
-            ({"UPLOAD_TIMEOUT": 300}, 300),
+            ({}, 60, 60),
+            ({"UPLOAD_TIMEOUT": 5}, 5, 5),
+            ({"UPLOAD_TIMEOUT": 300}, 60, 300),
         ],
     )
-    def test_upload_timeout(self, settings: dict[str, Any], expected: float) -> None:
+    def test_upload_timeout(
+        self, settings: dict[str, Any], connect_timeout: float, read_timeout: float
+    ) -> None:
         crawler = get_crawler(
             settings_dict={"FILES_STORE": "s3://mybucket/prefix/", **settings}
         )
         store = build_from_crawler(FilesPipeline, crawler).store
         assert isinstance(store, S3FilesStore)
         config: Any = store.s3_client.meta.config
-        assert config.read_timeout == expected
+        assert config.connect_timeout == connect_timeout
+        assert config.read_timeout == read_timeout
 
     @pytest.mark.parametrize(
         ("settings", "expected"),

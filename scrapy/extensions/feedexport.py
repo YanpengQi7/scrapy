@@ -33,6 +33,7 @@ from scrapy.utils.asyncio import is_asyncio_available, run_in_thread
 from scrapy.utils.boto import (
     _disable_expect_continue,
     _get_max_pool_connections,
+    _get_timeout_config,
     is_aioboto3_available,
 )
 from scrapy.utils.conf import feed_complete_default_values_from_settings
@@ -321,7 +322,7 @@ class S3FeedStorage(BlockingFeedStorage):
         if max_pool_connections is not None:
             config_kwargs["max_pool_connections"] = max_pool_connections
         if upload_timeout is not None:
-            config_kwargs["read_timeout"] = upload_timeout
+            config_kwargs.update(_get_timeout_config(upload_timeout))
 
         self._client_kwargs: dict[str, Any] = {
             "aws_access_key_id": self.access_key,
