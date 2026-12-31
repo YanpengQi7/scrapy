@@ -1,7 +1,12 @@
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Any
 from unittest import mock
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
 
 
 def mock_google_cloud_storage() -> tuple[Any, Any, Any]:
@@ -26,3 +31,22 @@ def mock_google_cloud_blob() -> Any:
     from google.cloud.storage import Blob  # noqa: PLC0415
 
     return mock.create_autospec(Blob)
+
+
+@asynccontextmanager
+async def silent_server() -> AsyncGenerator[str]:
+    """Run an HTTP server that reads requests but never responds, and yield its
+    URL."""
+
+    async def read_only(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        while await reader.read(65536):
+            pass
+        writer.close()
+
+    server = await asyncio.start_server(read_only, "127.0.0.1", 0)
+    try:
+        yield f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+    finally:
+        server.close()

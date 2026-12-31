@@ -28,7 +28,11 @@ from scrapy.utils.defer import maybe_deferred_to_future
 from scrapy.utils.misc import build_from_crawler
 from scrapy.utils.test import get_crawler
 from tests.mockserver.ftp import MockFTPServer
-from tests.utils.cloud import mock_google_cloud_blob, mock_google_cloud_storage
+from tests.utils.cloud import (
+    mock_google_cloud_blob,
+    mock_google_cloud_storage,
+    silent_server,
+)
 from tests.utils.decorators import coroutine_test
 
 
@@ -617,6 +621,29 @@ class TestS3FeedStorage:
         )
         client_cm.__aexit__.assert_awaited_once()
         assert file.closed
+
+    @pytest.mark.requires_aioboto3
+    @pytest.mark.only_asyncio
+    @pytest.mark.parametrize("mode", ["create", "overwrite"])
+    @coroutine_test
+    async def test_store_async_timeout(
+        self, mode: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from botocore.exceptions import ReadTimeoutError  # noqa: PLC0415
+
+        monkeypatch.setenv("AWS_MAX_ATTEMPTS", "1")
+        async with silent_server() as url:
+            storage = S3FeedStorage(
+                "s3://mybucket/export.csv",
+                "access_key",
+                "secret_key",
+                endpoint_url=url,
+                region_name="us-east-1",
+                feed_options={"mode": mode},
+                upload_timeout=0.5,
+            )
+            with pytest.raises(ReadTimeoutError):
+                await maybe_deferred_to_future(storage.store(BytesIO(b"content")))
 
     def test_mode_append(self) -> None:
         with pytest.raises(

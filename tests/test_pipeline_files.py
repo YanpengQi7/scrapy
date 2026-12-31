@@ -51,7 +51,7 @@ from scrapy.utils.test import get_crawler
 from tests.mockserver.ftp import MockFTPServer
 from tests.utils.decorators import coroutine_test, inline_callbacks_test
 
-from .utils.cloud import mock_google_cloud_storage
+from .utils.cloud import mock_google_cloud_storage, silent_server
 from .utils.media_pipelines import DUMMY_SPIDER_INFO, mocked_download_func
 
 
@@ -1463,6 +1463,28 @@ class TestS3FilesStoreAsync:
             assert buffer.method_calls == [mock.call.seek(0)]
 
         await store.close()
+
+    @coroutine_test
+    async def test_persist_timeout(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from botocore.exceptions import ReadTimeoutError  # noqa: PLC0415
+
+        monkeypatch.setenv("AWS_MAX_ATTEMPTS", "1")
+        async with silent_server() as url:
+            store = S3FilesStore(
+                "s3://mybucket/prefix/",
+                AWS_ACCESS_KEY_ID="access_key",
+                AWS_SECRET_ACCESS_KEY="secret_key",
+                AWS_REGION_NAME="us-east-1",
+                AWS_ENDPOINT_URL=url,
+                UPLOAD_TIMEOUT=0.5,
+            )
+            with pytest.raises(ReadTimeoutError):
+                await maybe_deferred_to_future(
+                    store.persist_file(
+                        "file.txt", BytesIO(b"content"), info=DUMMY_SPIDER_INFO
+                    )
+                )
+            await store.close()
 
     @coroutine_test
     async def test_max_pool_connections(self) -> None:

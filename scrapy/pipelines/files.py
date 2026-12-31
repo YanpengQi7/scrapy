@@ -48,6 +48,7 @@ from scrapy.utils._datatypes import CaseInsensitiveDict
 from scrapy.utils._ftp import ftp_store_file
 from scrapy.utils.asyncio import is_asyncio_available, run_in_thread
 from scrapy.utils.boto import (
+    _disable_expect_continue,
     _get_max_pool_connections,
     is_aiobotocore_available,
     is_botocore_available,
@@ -261,6 +262,7 @@ class S3FilesStore:
                 )
                 # pylint: disable-next=unnecessary-dunder-call
                 self._aio_client = await self._aio_client_cm.__aenter__()
+                _disable_expect_continue(self._aio_client)
         return self._aio_client
 
     async def close(self) -> None:

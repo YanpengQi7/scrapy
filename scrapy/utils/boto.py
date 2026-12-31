@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from importlib.util import find_spec
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from scrapy.settings import BaseSettings
@@ -28,3 +28,16 @@ def _get_max_pool_connections(settings: BaseSettings) -> int:
     return settings.getint("AWS_MAX_POOL_CONNECTIONS") or settings.getint(
         "REACTOR_THREADPOOL_MAXSIZE"
     )
+
+
+def _disable_expect_continue(client: Any) -> None:
+    """Stop an asynchronous S3 *client* from sending an ``Expect: 100-continue``
+    header with its uploads.
+
+    aiohttp does not apply the read timeout while it waits for the server to
+    answer that header, so a server that never does would block the upload
+    forever.
+    """
+    from botocore.handlers import add_expect_header  # noqa: PLC0415
+
+    client.meta.events.unregister("before-call.s3", add_expect_header)

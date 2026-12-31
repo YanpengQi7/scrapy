@@ -30,7 +30,11 @@ from scrapy.exceptions import NotConfigured, ScrapyDeprecationWarning
 from scrapy.extensions.postprocessing import PostProcessingManager
 from scrapy.utils._ftp import ftp_store_file
 from scrapy.utils.asyncio import is_asyncio_available, run_in_thread
-from scrapy.utils.boto import _get_max_pool_connections, is_aioboto3_available
+from scrapy.utils.boto import (
+    _disable_expect_continue,
+    _get_max_pool_connections,
+    is_aioboto3_available,
+)
 from scrapy.utils.conf import feed_complete_default_values_from_settings
 from scrapy.utils.defer import (
     _maybe_coroutine,
@@ -369,6 +373,7 @@ class S3FeedStorage(BlockingFeedStorage):
         session = aioboto3.Session()
         try:
             async with session.client("s3", **self._client_kwargs) as client:
+                _disable_expect_continue(client)
                 if self._mode == "create":
                     with self._raise_if_exists():
                         await client.put_object(
