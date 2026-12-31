@@ -9,12 +9,19 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from pytest_twisted import async_yield_fixture
 from twisted.cred import checkers, credentials, portal
-from twisted.internet.protocol import Factory, Protocol
+from twisted.internet.defer import Deferred
+from twisted.internet.protocol import Factory, Protocol, connectionDone
+from twisted.protocols.basic import LineReceiver
 
 from scrapy import Spider
 from scrapy.core.downloader.handlers.ftp import FTPDownloadHandler
 from scrapy.crawler import Crawler
-from scrapy.exceptions import DownloadCancelledError, DownloadFailedError, NotConfigured
+from scrapy.exceptions import (
+    DownloadCancelledError,
+    DownloadFailedError,
+    DownloadTimeoutError,
+    NotConfigured,
+)
 from scrapy.http import BodyFileResponse, HtmlResponse, Request, Response
 from scrapy.http.response.text import TextResponse
 from scrapy.utils.defer import deferred_f_from_coro_f, maybe_deferred_to_future
@@ -24,7 +31,9 @@ from scrapy.utils.test import get_crawler
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Generator
 
+    from twisted.internet.tcp import Port
     from twisted.protocols.ftp import FTPFactory
+    from twisted.python.failure import Failure
 
 
 pytestmark = pytest.mark.requires_reactor  # FTPDownloadHandler requires a reactor
@@ -316,5 +325,75 @@ async def test_connection_lost() -> None:
         request = Request(url=f"ftp://127.0.0.1:{portno}/file.txt")
         with pytest.raises(DownloadFailedError):
             await dh.download_request(request)
+    finally:
+        await maybe_deferred_to_future(port.stopListening())
+
+
+class _StallingFTP(LineReceiver):
+    """An FTP server that stops replying when it gets the *stall_at* command,
+    or that never sends its greeting if *stall_at* is ``None``."""
+
+    def __init__(self, stall_at: bytes | None, closed: Deferred[None]):
+        self.stall_at = stall_at
+        self.closed = closed
+        self.data_port: Port | None = None
+
+    def connectionMade(self) -> None:
+        if self.stall_at is not None:
+            self._reply(b"220 Hello")
+
+    def _reply(self, line: bytes) -> None:
+        assert self.transport
+        self.transport.write(line + b"\r\n")
+
+    def lineReceived(self, line: bytes) -> None:
+        from twisted.internet import reactor
+
+        command = line.split()[0]
+        if command == self.stall_at:
+            if command == b"RETR":
+                self._reply(b"150 Sending")
+        elif command == b"PASV":
+            self.data_port = reactor.listenTCP(
+                0, Factory.forProtocol(_PartialData), interface="127.0.0.1"
+            )
+            portno = self.data_port.getHost().port
+            self._reply(
+                f"227 Passive (127,0,0,1,{portno >> 8},{portno & 255})".encode()
+            )
+        else:
+            self._reply(b"230 OK")
+
+    def connectionLost(self, reason: Failure = connectionDone) -> None:
+        if self.data_port:
+            self.data_port.stopListening()
+        self.closed.callback(None)
+
+
+class _PartialData(Protocol):
+    def connectionMade(self) -> None:
+        assert self.transport
+        self.transport.write(b"partial")
+
+
+@pytest.mark.parametrize("stall_at", [None, b"USER", b"PASV", b"RETR"])
+@deferred_f_from_coro_f
+async def test_timeout(stall_at: bytes | None) -> None:
+    from twisted.internet import reactor
+
+    closed: Deferred[None] = Deferred()
+    factory = Factory()
+    factory.protocol = lambda: _StallingFTP(stall_at, closed)
+    port = reactor.listenTCP(0, factory, interface="127.0.0.1")
+    dh = build_from_crawler(FTPDownloadHandler, get_crawler())
+    request = Request(
+        f"ftp://127.0.0.1:{port.getHost().port}/file.txt",
+        meta={"download_timeout": 0.5},
+    )
+    try:
+        with pytest.raises(DownloadTimeoutError, match=r"longer than 0\.5 seconds"):
+            await dh.download_request(request)
+        # the connection to the server does not outlive the request
+        await maybe_deferred_to_future(closed)
     finally:
         await maybe_deferred_to_future(port.stopListening())

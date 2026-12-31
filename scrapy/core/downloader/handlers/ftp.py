@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import re
+from asyncio import CancelledError
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, ClassVar
@@ -40,7 +41,12 @@ from urllib.parse import unquote
 from twisted.internet.protocol import ClientCreator, Protocol
 
 from scrapy.core.downloader.handlers.base import BaseDownloadHandler
-from scrapy.exceptions import DownloadCancelledError, DownloadFailedError, NotConfigured
+from scrapy.exceptions import (
+    DownloadCancelledError,
+    DownloadFailedError,
+    DownloadTimeoutError,
+    NotConfigured,
+)
 from scrapy.http import BodyFileResponse, Response
 from scrapy.responsetypes import responsetypes
 from scrapy.utils._download_handlers import (
@@ -48,7 +54,7 @@ from scrapy.utils._download_handlers import (
     get_warnsize,
     get_warnsize_msg,
 )
-from scrapy.utils.defer import maybe_deferred_to_future
+from scrapy.utils.defer import deferred_from_coro, maybe_deferred_to_future
 from scrapy.utils.httpobj import urlparse_cached
 
 if TYPE_CHECKING:
@@ -127,6 +133,8 @@ class FTPDownloadHandler(BaseDownloadHandler):
         "default": 503,
     }
 
+    _DEFAULT_TIMEOUT: ClassVar[float] = 10
+
     def __init__(self, crawler: Crawler):
         if not crawler.settings.getbool("TWISTED_REACTOR_ENABLED"):
             raise NotConfigured(f"{type(self).__name__} requires a Twisted reactor.")
@@ -138,6 +146,26 @@ class FTPDownloadHandler(BaseDownloadHandler):
         self._default_warnsize: int = crawler.settings.getint("DOWNLOAD_WARNSIZE")
 
     async def download_request(self, request: Request) -> Response:
+        from twisted.internet import reactor
+
+        timeout: float = request.meta.get("download_timeout") or self._DEFAULT_TIMEOUT
+        d = deferred_from_coro(self._download(request))
+        timeout_cl = reactor.callLater(timeout, d.cancel)
+        try:
+            return await maybe_deferred_to_future(d)
+        except (Exception, CancelledError) as e:
+            if timeout_cl.active():
+                raise
+            # Depending on what was cancelled, FTPClient may report it as a lost
+            # connection.
+            raise DownloadTimeoutError(
+                f"Getting {request.url} took longer than {timeout} seconds."
+            ) from e
+        finally:
+            if timeout_cl.active():
+                timeout_cl.cancel()
+
+    async def _download(self, request: Request) -> Response:
         from twisted.internet import reactor
         from twisted.protocols.ftp import CommandFailed, ConnectionLost, FTPClient
 
@@ -151,7 +179,8 @@ class FTPDownloadHandler(BaseDownloadHandler):
             reactor, FTPClient, user, password, passive=passive_mode
         )
         client: FTPClient = await maybe_deferred_to_future(
-            creator.connectTCP(parsed_url.hostname, parsed_url.port or 21)
+            # download_request() limits the connection time as well
+            creator.connectTCP(parsed_url.hostname, parsed_url.port or 21, timeout=None)
         )
         filepath = unquote(parsed_url.path)
         is_listing = filepath == "" or filepath.endswith("/")
